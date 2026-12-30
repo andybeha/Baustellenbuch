@@ -103,6 +103,25 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid v
 .x{width:44px;height:44px;border:0;background:var(--chip);color:var(--ink);border-radius:99px;font-size:24px;line-height:1}
 .net{font-weight:700;margin-top:10px}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:10px 16px;border-radius:99px;font-weight:600;z-index:30;max-width:90%;text-align:center}
+.strip{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.strip>div{display:flex;gap:10px}
+.strip .btn{width:auto}
+.tiles.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tile.sum-t{border:2px solid var(--accent)}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:0 0 12px}
+.head h1{margin:0;font-size:24px;line-height:1.2;overflow-wrap:anywhere}
+.head .btn{width:auto;flex:none}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-size:13px;color:var(--muted);text-align:left;font-weight:600;padding:4px 8px 6px 0}
+td{border-top:1px solid var(--line);padding:9px 8px 9px 0;vertical-align:middle}
+th.n,td.n{text-align:right;white-space:nowrap}
+th:last-child,td:last-child{padding-right:0}
+tfoot td{border-top:2px solid var(--ink);font-weight:800}
+td .link{padding:4px 0;text-align:left}
+.price{width:110px;min-height:42px;text-align:right}
+.miss{color:var(--bad);font-weight:600}
+@media (min-width:860px){.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr))}.tile b{font-size:24px}}
 .welcome{border-color:var(--accent);border-width:2px}
 .welcome ol{margin:6px 0 10px;padding-left:20px}
 .welcome li{margin:4px 0}
@@ -118,6 +137,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid v
 </div>
 <div id="sheet" hidden></div>
 <div id="toast" hidden role="status"></div>
+<input type="file" id="merge-file" accept=".json,application/json,text/plain" hidden>
 
 <script>
 (function(){
@@ -139,7 +159,7 @@ function fmtDe(s){var p=s.split('-');return p[2]+'.'+p[1]+'.'+p[0];}
 var nf=new Intl.NumberFormat('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
 var qf=new Intl.NumberFormat('de-DE',{maximumFractionDigits:2});
 var eur=function(n){return nf.format(n)+' €';};
-function num(v){var x=parseFloat(String(v==null?'':v).replace(',','.'));return isFinite(x)?x:0;}
+function num(v){v=String(v==null?'':v);if(v.indexOf(',')>=0)v=v.replace(/\./g,'');var x=parseFloat(v.replace(',','.'));return isFinite(x)?x:0;}
 function dec(n){return String(Math.round(n*100)/100).replace('.',',');}
 function toMin(t){var p=String(t||'0:0').split(':').map(Number);return (p[0]||0)*60+(p[1]||0);}
 function span(a,b){if(!a||!b)return 0;var s=toMin(a),f=toMin(b);if(f<s)f+=1440;return f-s;}
@@ -152,7 +172,7 @@ function isoWeek(s){var d=parseYmd(s);d.setHours(12);var day=(d.getDay()+6)%7;d.
 
 /* ---------- Daten & Speicher ---------- */
 var KEY='baustellenbuch-v1';
-var S={v:1,settings:{name:'',mode:'stunden',rate:0,dayRate:0,otAfter:8,otPct:25,pause:30,travelPaid:false},sites:[],times:[],mats:[],running:null,welcomeDone:false,lastSite:'',lastBackup:0};
+var S={v:1,settings:{name:'',mode:'stunden',rate:0,dayRate:0,otAfter:8,otPct:25,pause:30,travelPaid:false},sites:[],times:[],mats:[],cat:[],running:null,welcomeDone:false,lastSite:'',lastBackup:0};
 var storageOk=true;
 function load(){
   try{
@@ -164,7 +184,7 @@ function load(){
 function adopt(o){
   if(!o||typeof o!=='object')return false;
   var st=Object.assign({},S.settings,o.settings||{});
-  S={v:1,settings:st,sites:Array.isArray(o.sites)?o.sites:[],times:Array.isArray(o.times)?o.times:[],mats:Array.isArray(o.mats)?o.mats:[],running:o.running||null,welcomeDone:!!o.welcomeDone,lastSite:o.lastSite||'',lastBackup:o.lastBackup||0};
+  S={v:1,settings:st,sites:Array.isArray(o.sites)?o.sites:[],times:Array.isArray(o.times)?o.times:[],mats:Array.isArray(o.mats)?o.mats:[],cat:Array.isArray(o.cat)?o.cat:[],running:o.running||null,welcomeDone:!!o.welcomeDone,lastSite:o.lastSite||'',lastBackup:o.lastBackup||0};
   return true;
 }
 function save(){
@@ -177,7 +197,7 @@ try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
    Zu jedem Eintrag wird gemerkt, wann er zuletzt geändert oder gelöscht wurde.
    Beim Laden gewinnt je Eintrag die neuere Änderung; nichts wird im Ganzen ersetzt. */
 var MKEY=KEY+'-stand';
-var LISTS={site:'sites',time:'times',mat:'mats'};
+var LISTS={site:'sites',time:'times',mat:'mats',cat:'cat'};
 var stand=null; // {sent:Zeitpunkt,items:{schluessel:{h:Inhalt,m:geändert am,x:gelöscht}}}
 function stable(v){
   if(Array.isArray(v))return '['+v.map(stable).join(',')+']';
@@ -242,7 +262,7 @@ function mergeFrom(o){
     stand.items[k]=v?{h:h,m:m}:{m:m,x:1};
   });
   S.welcomeDone=S.welcomeDone||!!o.welcomeDone;
-  save();saveStand();
+  fillPrices();save();saveStand();
   return r;
 }
 function mergeText(text){
@@ -272,6 +292,13 @@ async function mergeClipboard(){
   if(t&&parseBackup(t)){mergeText(t);return;}
   openSheet('Einfügen','<p class="hint" style="margin-top:0">Tippe am anderen Gerät auf „Kopieren“ und füge den Text hier ein.</p><textarea id="merge-text"></textarea><div class="btns"><button class="btn primary" data-act="mergePaste">Übernehmen</button></div>');
 }
+function sendStrip(){
+  var n=unsent();if(!n||S.running)return '';
+  return '<div class="card"><h2>An den Mac senden</h2><p style="margin:0">'+(n===1?'1 Änderung ist':n+' Änderungen sind')+' noch nicht gesendet.</p><div class="btns"><button class="btn primary" data-act="sendFile">Senden</button><button class="btn" data-act="mergeCopy">Kopieren</button></div></div>';
+}
+function loadStrip(){
+  return '<div class="card strip"><span>Neue Einträge vom Handy holen</span><div><button class="btn primary" data-act="mergeFile">Laden</button><button class="btn" data-act="mergeClip">Einfügen</button></div></div>';
+}
 function transferCard(){
   var n=unsent();
   return '<div class="card"><h2>Handy und Mac abgleichen</h2>'+
@@ -279,8 +306,7 @@ function transferCard(){
     '<div class="btns"><button class="btn primary" data-act="sendFile">Senden</button><button class="btn" data-act="mergeFile">Laden</button></div>'+
     '<p class="hint">'+(isTouch()?'<b>Senden:</b> „In Dateien sichern“ wählen und in iCloud Drive ablegen.':'<b>Senden:</b> Die Datei landet im Ordner für Downloads. Er muss in iCloud Drive liegen, damit das Handy sie sieht.')+' <b>Laden:</b> die neueste Datei vom anderen Gerät auswählen. Einträge von beiden Geräten bleiben erhalten.</p>'+
     '<div class="btns"><button class="btn" data-act="mergeCopy">Kopieren</button><button class="btn" data-act="mergeClip">Einfügen</button></div>'+
-    '<p class="hint">Liegen Handy und Mac nebeneinander, geht es auch ohne Datei: hier <b>Kopieren</b>, am anderen Gerät <b>Einfügen</b>.</p>'+
-    '<input type="file" id="merge-file" accept=".json,application/json,text/plain" hidden></div>';
+    '<p class="hint">Liegen Handy und Mac nebeneinander, geht es auch ohne Datei: hier <b>Kopieren</b>, am anderen Gerät <b>Einfügen</b>.</p>'+'</div>';
 }
 window.addEventListener('storage',function(ev){
   // Zweites Fenster auf demselben Gerät: dessen Stand übernehmen statt ihn zu überschreiben.
@@ -301,6 +327,26 @@ function dayPay(mins){
   if(st.mode==='tag'){var per=st.otAfter>0?st.dayRate/st.otAfter:0;return st.dayRate+(st.otAfter>0?ot*per*f:0);}
   return reg*st.rate+ot*st.rate*f;
 }
+/* Preisliste: Ein Eintrag ohne Preis bekommt den Listenpreis fest eingetragen.
+   Spätere Preisänderungen verändern dadurch keine alten Einträge. */
+function catId(name){return String(name).trim().toLowerCase();}
+function catOf(name){var id=catId(name);return S.cat.find(function(c){return c.id===id;})||null;}
+function listPrice(name,unit){var c=catOf(name);return c&&c.unit===unit?num(c.price):0;}
+function fillPrices(){S.mats=S.mats.map(function(m){var p=num(m.price)>0?0:listPrice(m.name,m.unit);return p>0?Object.assign({},m,{price:p}):m;});}
+function setCat(name,unit,price){
+  var c={id:catId(name),name:String(name).trim(),unit:unit,price:price},i=S.cat.findIndex(function(x){return x.id===c.id;}),old=i>=0?S.cat[i]:null;
+  if(i>=0)S.cat[i]=c;else S.cat.push(c);
+  fillPrices();save();
+  return old;
+}
+function askOldPrices(c,old){
+  // Preis korrigiert: auf Wunsch auch Einträge mit dem alten Preis anpassen.
+  if(!old||!(num(old.price)>0)||!(num(c.price)>0)||num(old.price)===num(c.price))return;
+  var hit=S.mats.filter(function(m){return catId(m.name)===c.id&&m.unit===c.unit&&num(m.price)===num(old.price);});
+  if(!hit.length)return;
+  ui.reprice={ids:hit.map(function(m){return m.id;}),price:num(c.price)};
+  openSheet('Alte Einträge anpassen?','<p>'+(hit.length===1?'1 Eintrag':hit.length+' Einträge')+' mit „'+esc(c.name)+'“ '+(hit.length===1?'hat':'haben')+' noch den alten Preis '+eur(num(old.price))+'. Neuer Preis: '+eur(num(c.price))+'.</p><div class="btns"><button class="btn" data-act="close">So lassen</button><button class="btn primary" data-act="reprice">Anpassen</button></div>');
+}
 function matCost(m){return num(m.qty)*num(m.price);}
 function dayData(date){
   var times=S.times.filter(function(t){return t.date===date;}).sort(function(a,b){return a.start.localeCompare(b.start);});
@@ -309,6 +355,30 @@ function dayData(date){
   var trav=times.reduce(function(a,t){return a+travel(t);},0);
   var pm=times.reduce(function(a,t){return a+paid(t);},0);
   return {date:date,times:times,mats:mats,mins:mins,trav:trav,paidMins:pm,pay:dayPay(pm),matCost:mats.reduce(function(a,m){return a+matCost(m);},0)};
+}
+function siteData(id){
+  // Tageslohn (mit Überstunden) wird nach Arbeitszeit auf die Baustellen des Tages verteilt.
+  var o={id:id,days:[],mins:0,trav:0,pay:0,mat:0,mats:[],open:0},by={},set={};
+  S.times.forEach(function(t){if((t.siteId||'')===id)set[t.date]=1;});
+  Object.keys(set).sort().forEach(function(date){
+    var d=dayData(date),own=d.times.filter(function(t){return (t.siteId||'')===id;});
+    var pm=own.reduce(function(a,t){return a+paid(t);},0),row={date:date,times:own,mins:own.reduce(function(a,t){return a+dur(t);},0),pay:d.paidMins>0?d.pay*pm/d.paidMins:0};
+    o.days.push(row);o.mins+=row.mins;o.pay+=row.pay;o.trav+=own.reduce(function(a,t){return a+travel(t);},0);
+  });
+  S.mats.forEach(function(m){
+    if((m.siteId||'')!==id)return;
+    var k=catId(m.name)+'|'+m.unit+'|'+num(m.price),g=by[k];
+    if(!g){g=by[k]={name:m.name,unit:m.unit,price:num(m.price),qty:0,cost:0};o.mats.push(g);}
+    g.qty+=num(m.qty);g.cost+=matCost(m);o.mat+=matCost(m);if(!(num(m.price)>0))o.open++;
+  });
+  o.mats.sort(function(a,b){return a.name.localeCompare(b.name,'de');});
+  o.total=o.mat+(rateSet()?o.pay:0);
+  return o;
+}
+function siteKeys(){
+  var ks=S.sites.map(function(s){return s.id;});
+  S.times.concat(S.mats).forEach(function(x){var k=x.siteId||'';if(ks.indexOf(k)<0)ks.push(k);});
+  return ks;
 }
 function getRange(){
   var d=parseYmd(ui.rdate),from,to,label;
@@ -338,7 +408,9 @@ function periodSummary(r){
 }
 
 /* ---------- UI-Zustand ---------- */
-var ui={tab:'tag',date:today(),range:'woche',rdate:today(),sheet:null};
+// Handy = Erfassen (Stempeln, Material), Mac und iPad = Preise, Baustellen, Auswertung.
+var PHONE=isTouch()&&Math.min(screen.width,screen.height)<700;
+var ui={tab:PHONE?'tag':'baustellen',site:null,date:today(),range:'woche',rdate:today(),sheet:null};
 var main=$('#main');
 var canShare=!!navigator.share&&window.top===window.self;
 var UNITS=['Stk','Sack','Eimer','Rolle','Pak','Karton','Bund','Kartusche','m','m²','m³','kg','l'];
@@ -358,6 +430,13 @@ function recentMats(){
   });
   return out;
 }
+function pickList(){
+  // Eigene Preisliste zuerst, dann die Vorlagen.
+  var grp={},own=S.cat.map(function(c){return [c.name,c.unit,''];}),have={};
+  PRESETS.forEach(function(p){grp[catId(p[0])]=p[2];});
+  own.forEach(function(p){have[catId(p[0])]=1;p[2]=grp[catId(p[0])]||'Eigenes Material';});
+  return own.concat(PRESETS.filter(function(p){return !have[catId(p[0])];}));
+}
 function lastOf(name){
   var l=S.mats.filter(function(m){return m.name.toLowerCase()===String(name).toLowerCase();}).sort(function(a,b){return b.date.localeCompare(a.date);});
   return l[0]||null;
@@ -366,9 +445,13 @@ var ICONS={
   tag:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   auswertung:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   baustellen:'<svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V9l7-5 7 5v12M10 21v-6h4v6"/></svg>',
+  material:'<svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
+  mehr:'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   einstellungen:'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--surface)"/><circle cx="15" cy="12" r="2" fill="var(--surface)"/><circle cx="8" cy="17" r="2" fill="var(--surface)"/></svg>'
 };
-var TABS=[['tag','Tag'],['auswertung','Auswertung'],['baustellen','Baustellen'],['einstellungen','Einstellungen']];
+var TABS=PHONE?[['tag','Heute'],['baustellen','Baustellen'],['mehr','Mehr']]
+  :[['baustellen','Baustellen'],['material','Material'],['auswertung','Auswertung'],['tag','Zeiten'],['einstellungen','Einstellungen']];
+var MORE=['auswertung','material','einstellungen'];
 
 /* ---------- Ansichten ---------- */
 var views={};
@@ -377,7 +460,8 @@ function siteOptions(sel){
 }
 function welcome(){
   if(S.welcomeDone||S.times.length)return '';
-  return '<div class="card welcome"><h2>Willkommen</h2><ol><li>Unter <b>Einstellungen</b> Stundenlohn oder Tagessatz eintragen.</li><li>Unter <b>Baustellen</b> die erste Baustelle anlegen.</li><li>Hier beim Losfahren auf <b>Abfahrt daheim</b> tippen. Danach Ankunft Baustelle, Abfahrt Baustelle und Ankunft daheim. Zeit und Material landen im Tagesbericht.</li></ol><button class="btn" data-act="welcomeDone">Verstanden</button></div>';
+  if(!PHONE)return '';
+  return '<div class="card welcome"><h2>Willkommen</h2><ol><li>Unter <b>Baustellen</b> die erste Baustelle anlegen.</li><li>Hier beim Losfahren auf <b>Abfahrt daheim</b> tippen. Danach Ankunft, Baustelle fertig und Ankunft daheim. </li><li>Material unterwegs hier eintragen. Preise, Lohn und Auswertung gehören an den Mac.</li></ol><button class="btn" data-act="welcomeDone">Verstanden</button></div>';
 }
 function stamps(r){
   var L=[];
@@ -393,10 +477,11 @@ function clockCard(){
     var pending=r.home||r.noHome,stage,btns;
     if(pending){stage='Zeiten prüfen';btns='<button class="btn primary big" data-act="finishOpen">Prüfen und speichern</button>';}
     else if(r.departSite){stage='Heimfahrt';btns='<button class="btn primary big" data-act="arriveHome">Daheim angekommen</button>';}
-    else if(r.arrive){stage=r.pauseStart?'Pause':'Auf der Baustelle';btns='<div class="btns" style="margin-top:0"><button class="btn" data-act="pause">'+(r.pauseStart?'Weiter arbeiten':'Pause')+'</button><button class="btn primary" data-act="leaveSite">Abfahrt Baustelle</button></div><button class="link" data-act="leaveSiteEnd" style="margin-top:6px">Ohne Heimfahrt beenden</button>';}
+    else if(r.arrive){stage=r.pauseStart?'Pause':'Auf der Baustelle';btns='<button class="btn primary big" data-act="leaveSite">Baustelle fertig, Heimfahrt</button><div class="btns"><button class="btn" data-act="leaveSiteEnd">Fertig ohne Heimfahrt</button><button class="btn" data-act="pause">'+(r.pauseStart?'Weiter arbeiten':'Pause')+'</button></div>';}
     else{stage='Anfahrt';btns='<button class="btn primary big" data-act="arriveSite">Auf Baustelle angekommen</button>';}
     return '<div class="card run a-clock"><div class="lbl">'+esc(stage)+' · '+esc(siteName(r.siteId))+'</div>'+(pending?'':'<div class="clock" id="clock">'+fmtClock(elapsed())+'</div>')+'<div class="lbl" style="text-align:center;margin-bottom:10px">'+esc(stamps(r))+'</div>'+btns+'</div>';
   }
+  if(!PHONE)return '';
   return '<div class="card a-clock"><h2>Zeit stempeln</h2><label for="s-site" style="margin-top:0">Baustelle</label><select id="s-site">'+siteOptions(S.lastSite)+'</select><div class="btns"><button class="btn primary big" data-act="start">Abfahrt daheim</button></div><div style="text-align:center"><button class="link" data-act="startSite">Ohne Anfahrt direkt auf der Baustelle starten</button></div></div>';
 }
 function timesCard(d){
@@ -422,14 +507,14 @@ function payCard(d){
     (ot>0?'<div class="sum"><span>davon Überstunden</span><span>'+fmtMin(ot)+'</span></div>':'')+
     (d.matCost>0?'<div class="sum"><span>Material (Wert)</span><span>'+eur(d.matCost)+'</span></div>':'')+
     '<div class="sum total"><span>Lohn</span><span>'+lohn+'</span></div>'+
-    (rateSet()?'':'<p class="hint">Stundenlohn oder Tagessatz fehlt. Trag ihn unter Einstellungen ein.</p>')+
+    (rateSet()||PHONE?'':'<p class="hint">Stundenlohn oder Tagessatz fehlt. Trag ihn unter Einstellungen ein.</p>')+
     '<div class="btns"><button class="btn" data-act="copyDay">Tagesbericht kopieren</button>'+(canShare?'<button class="btn primary" data-act="shareDay">Teilen</button>':'')+'</div></div>';
 }
 views.tag=function(){
   var d=dayData(ui.date),isToday=ui.date===today();
   return '<div class="wrap">'+welcome()+
     '<div class="card datenav"><button class="icon" data-act="prev" aria-label="Vorheriger Tag">‹</button><div class="dlabel"><strong>'+fmtDate(ui.date,true)+'</strong>'+(isToday?'<span class="pill">Heute</span>':'<button class="link" data-act="today">Zu heute</button>')+'</div><button class="icon" data-act="next" aria-label="Nächster Tag">›</button></div>'+
-    '<div class="cols">'+clockCard()+timesCard(d)+matsCard(d)+payCard(d)+'</div></div>';
+    '<div class="cols">'+clockCard()+timesCard(d)+matsCard(d)+payCard(d)+'</div>'+(PHONE?sendStrip():'')+'</div>';
 };
 views.auswertung=function(){
   var r=getRange(),p=periodSummary(r);
@@ -451,12 +536,80 @@ views.auswertung=function(){
     '<div class="btns"><button class="btn" data-act="csvTimes">Zeiten als CSV</button><button class="btn" data-act="csvMats">Material als CSV</button></div></div>';
 };
 views.baustellen=function(){
-  var rows=S.sites.map(function(s){
-    var mins=S.times.filter(function(t){return t.siteId===s.id;}).reduce(function(a,t){return a+dur(t);},0);
-    var mc=S.mats.filter(function(m){return m.siteId===s.id;}).reduce(function(a,m){return a+matCost(m);},0);
-    return '<button class="row" data-act="editSite" data-id="'+esc(s.id)+'"><span>'+esc(s.name)+'<span class="s">'+esc([s.client,s.addr].filter(Boolean).join(' · ')||'keine Angaben')+'</span></span><span class="r">'+fmtMin(mins)+(mc>0?'<span class="s" style="text-align:right">'+eur(mc)+'</span>':'')+'</span></button>';
+  if(ui.site!==null)return siteView(ui.site);
+  var ks=siteKeys(),rows=ks.map(function(k){
+    var d=siteData(k),s=S.sites.find(function(x){return x.id===k;})||{};
+    var parts=['Stunden '+fmtMin(d.mins)];
+    if(!PHONE&&rateSet())parts.push('Lohn '+eur(d.pay));
+    if(d.mat>0)parts.push('Material '+eur(d.mat));
+    if(!PHONE&&d.open)parts.push(d.open+' ohne Preis');
+    return '<button class="row" data-act="openSite" data-id="'+esc(k)+'"><span><b>'+esc(siteName(k))+'</b><span class="s">'+esc([s.client,s.addr].filter(Boolean).join(' · '))+'</span><span class="s">'+esc(parts.join(' · '))+'</span></span><span class="r">'+(PHONE?'›':eur(d.total))+'</span></button>';
   }).join('');
-  return '<div class="wrap"><div class="card"><h2>Baustellen</h2>'+(rows||'<div class="empty">Lege deine erste Baustelle an, dann kannst du Zeit und Material zuordnen.</div>')+'<button class="btn primary" data-act="addSite">Baustelle anlegen</button></div></div>';
+  return '<div class="wrap">'+(PHONE?'':loadStrip())+'<div class="card"><h2>Baustellen</h2>'+(rows||'<div class="empty">Lege deine erste Baustelle an, dann kannst du Zeit und Material zuordnen.</div>')+'<button class="btn primary" data-act="addSite">Baustelle anlegen</button></div></div>';
+};
+function siteView(id){
+  var d=siteData(id),s=S.sites.find(function(x){return x.id===id;}),pay=rateSet();
+  var days=d.days.map(function(x){
+    return '<tr><td><button class="link" data-act="goDay" data-date="'+esc(x.date)+'">'+fmtDate(x.date,true)+'</button></td><td>'+x.times.map(function(t){return esc(t.start)+' – '+esc(t.end)+(t.note?' · '+esc(t.note):'');}).join('<br>')+'</td><td class="n">'+fmtMin(x.mins)+'</td>'+(pay?'<td class="n">'+eur(x.pay)+'</td>':'')+'</tr>';
+  }).join('');
+  var mats=d.mats.map(function(m){
+    return '<tr><td>'+esc(m.name)+'</td><td class="n">'+qf.format(m.qty)+' '+esc(m.unit)+'</td><td class="n">'+(m.price>0?eur(m.price):'<span class="miss">fehlt</span>')+'</td><td class="n">'+(m.price>0?eur(m.cost):'–')+'</td></tr>';
+  }).join('');
+  return '<div class="wrap"><button class="link" data-act="siteBack" style="padding-left:0;margin-bottom:6px">‹ Alle Baustellen</button>'+
+    '<div class="head"><div><h1>'+esc(siteName(id))+'</h1><span class="lbl">'+esc(s?[s.client,s.addr].filter(Boolean).join(' · '):'')+'</span></div>'+(s?'<button class="btn" data-act="editSite" data-id="'+esc(id)+'">Ändern</button>':'')+'</div>'+
+    '<div class="tiles four"><div class="tile"><span>Stunden</span><b>'+fmtMin(d.mins)+'</b></div><div class="tile"><span>Lohn</span><b>'+(pay?eur(d.pay):'–')+'</b></div><div class="tile"><span>Material</span><b>'+eur(d.mat)+'</b></div><div class="tile sum-t"><span>Gesamt</span><b>'+eur(d.total)+'</b></div></div>'+
+    (pay?'':'<p class="hint" style="margin:-4px 0 12px">Ohne Lohn gerechnet. Stundenlohn oder Tagessatz fehlt in den Einstellungen.</p>')+
+    (d.open?'<p class="hint" style="margin:-4px 0 12px"><span class="miss">'+(d.open===1?'1 Materialeintrag hat':d.open+' Materialeinträge haben')+' noch keinen Preis.</span> <button class="link" data-act="tab" data-v="material">Preise eintragen</button></p>':'')+
+    '<div class="card"><h2>Material</h2>'+(mats?'<div class="tw"><table><thead><tr><th>Material</th><th class="n">Menge</th><th class="n">Preis</th><th class="n">Summe</th></tr></thead><tbody>'+mats+'</tbody><tfoot><tr><td colspan="3">Material gesamt</td><td class="n">'+eur(d.mat)+'</td></tr></tfoot></table></div>':'<div class="empty">Noch kein Material auf dieser Baustelle.</div>')+'</div>'+
+    '<div class="card"><h2>Arbeitszeit</h2>'+(days?'<div class="tw"><table><thead><tr><th>Tag</th><th>Zeit</th><th class="n">Stunden</th>'+(pay?'<th class="n">Lohn</th>':'')+'</tr></thead><tbody>'+days+'</tbody><tfoot><tr><td colspan="2">Gesamt</td><td class="n">'+fmtMin(d.mins)+'</td>'+(pay?'<td class="n">'+eur(d.pay)+'</td>':'')+'</tr></tfoot></table></div>'+(d.trav>0?'<p class="hint">Dazu Fahrzeit: '+fmtMin(d.trav)+(S.settings.travelPaid?' (im Lohn enthalten)':' (nicht im Lohn)')+'</p>':''):'<div class="empty">Noch keine Zeit auf dieser Baustelle.</div>')+'</div>'+
+    '<div class="btns"><button class="btn" data-act="copySite">Bericht kopieren</button>'+(canShare?'<button class="btn" data-act="shareSite">Teilen</button>':'')+'</div></div>';
+}
+function siteReport(id){
+  var d=siteData(id),s=S.sites.find(function(x){return x.id===id;}),L=['Baustelle – '+siteName(id)];
+  if(s&&(s.client||s.addr))L.push([s.client,s.addr].filter(Boolean).join(' · '));
+  if(S.settings.name)L.push(S.settings.name);
+  L.push('','Material');if(!d.mats.length)L.push('– keine Einträge');
+  d.mats.forEach(function(m){L.push(qf.format(m.qty)+' '+m.unit+' '+m.name+(m.price>0?' · '+eur(m.price)+' je '+m.unit+' · '+eur(m.cost):' · Preis fehlt'));});
+  L.push('','Arbeitszeit');if(!d.days.length)L.push('– keine Einträge');
+  d.days.forEach(function(x){L.push(fmtDate(x.date,true)+' · '+fmtMin(x.mins)+(rateSet()?' · '+eur(x.pay):''));});
+  L.push('','Stunden: '+fmtMin(d.mins));if(rateSet())L.push('Lohn: '+eur(d.pay));L.push('Material: '+eur(d.mat),'Gesamt: '+eur(d.total));
+  return L.join('\n');
+}
+function catRows(){
+  // Preisliste, dazu alles schon Eingetragene und die Vorlagen, damit nur noch der Preis fehlt.
+  var seen={},out=[];
+  function add(name,unit,price,group){var id=catId(name);if(!id||seen[id])return;seen[id]=1;out.push({name:name,unit:unit,price:price,group:group});}
+  var used={},grp={};
+  PRESETS.forEach(function(p){grp[catId(p[0])]=p[2];});
+  S.mats.forEach(function(m){if(!(num(m.price)>0)&&!catOf(m.name)){var k=catId(m.name);if(!used[k])used[k]=m;}});
+  Object.keys(used).forEach(function(k){add(used[k].name,used[k].unit,0,'Eingetragen, Preis fehlt');});
+  S.cat.slice().sort(function(a,b){return a.name.localeCompare(b.name,'de');}).forEach(function(c){add(c.name,c.unit,num(c.price),grp[c.id]||'Eigenes Material');});
+  S.mats.forEach(function(m){add(m.name,m.unit,0,grp[catId(m.name)]||'Eigenes Material');});
+  PRESETS.forEach(function(p){add(p[0],p[1],0,p[2]);});
+  return out;
+}
+views.material=function(){
+  var rows=catRows();ui.cat=rows;
+  var body=['Eingetragen, Preis fehlt','Eigenes Material','Trockenbau','Stuck & Putz'].map(function(g){
+    var l=rows.map(function(c,i){
+      if(c.group!==g)return '';
+      return '<tr><td><button class="link" data-act="editCat" data-i="'+i+'">'+esc(c.name)+'</button></td><td>'+esc(c.unit)+'</td><td class="n"><input class="price" data-cat="'+i+'" inputmode="decimal" placeholder="0,00" aria-label="Preis '+esc(c.name)+' in €" value="'+(c.price>0?nf.format(c.price).replace(/\./g,''):'')+'"></td></tr>';
+    }).join('');
+    return l?'<div class="card"><h2>'+esc(g)+'</h2><table><thead><tr><th>Material</th><th>Einheit</th><th class="n">Preis in €</th></tr></thead><tbody>'+l+'</tbody></table></div>':'';
+  }).join('');
+  return '<div class="wrap"><div class="card"><h2>Materialpreise</h2><p class="hint" style="margin-top:0">Preis je Einheit eintragen. Er gilt für Material, das am Handy ohne Preis eingetragen wurde, und für neue Einträge.</p><div class="btns"><button class="btn primary" data-act="addCat">Material anlegen</button></div></div>'+body+'</div>';
+};
+function openCatSheet(c,isNew){
+  ui.sheet={kind:'cat',id:isNew?null:catId(c.name),listed:!!catOf(c.name)};
+  openSheet(isNew?'Material anlegen':'Material ändern',
+    '<label for="f-name" style="margin-top:0">Bezeichnung</label><input id="f-name" value="'+esc(c.name)+'" autocomplete="off">'+
+    '<div class="two"><div><label for="f-unit">Einheit</label><select id="f-unit">'+unitOptions(c.unit)+'</select></div><div><label for="f-price">Preis je Einheit in €</label><input id="f-price" inputmode="decimal" value="'+(c.price>0?esc(String(c.price).replace('.',',')):'')+'" placeholder="0,00"></div></div>'+
+    '<div class="btns"><button class="btn primary" data-act="saveCat">Speichern</button></div>'+
+    (ui.sheet.listed?'<div class="btns"><button class="btn danger" data-act="delAsk">Aus der Preisliste löschen</button></div><p class="hint">Einträge auf den Baustellen bleiben mit ihrem Preis erhalten.</p>':''));
+}
+function unitOptions(sel){var l=UNITS.indexOf(sel)<0&&sel?UNITS.concat(sel):UNITS;return l.map(function(u){return '<option'+(u===(sel||'Stk')?' selected':'')+'>'+esc(u)+'</option>';}).join('');}
+views.mehr=function(){
+  return '<div class="wrap">'+transferCard()+'<div class="card"><h2>Weitere Bereiche</h2>'+[['auswertung','Auswertung','Stunden, Lohn und Berichte'],['material','Materialpreise','am bequemsten am Mac'],['einstellungen','Einstellungen','Lohn, Pause und Sicherung']].map(function(x){return '<button class="row" data-act="tab" data-v="'+x[0]+'"><span>'+x[1]+'<span class="s">'+x[2]+'</span></span><span class="r">›</span></button>';}).join('')+'</div></div>';
 };
 function setField(label,key,val,unit,id){
   return '<label for="'+id+'">'+label+'</label><input id="'+id+'" data-set="'+key+'" inputmode="decimal" value="'+esc(val?String(val).replace('.',','):'')+'" placeholder="0"'+(unit?' aria-describedby="u-'+id+'"':'')+'>';
@@ -473,7 +626,7 @@ views.einstellungen=function(){
     setField('Vorgeschlagene Pause in Minuten','pause',st.pause,'','st-pause')+
     '<label>Fahrzeit bezahlen</label><div class="seg"><button data-act="travelPaid" data-v="0" class="'+(st.travelPaid?'':'on')+'">Nein, nur Baustelle</button><button data-act="travelPaid" data-v="1" class="'+(st.travelPaid?'on':'')+'">Ja, mit Fahrzeit</button></div>'+
     '<p class="hint">Ab der Überstundenschwelle wird jede weitere Stunde mit dem Zuschlag berechnet. Schwelle 0 schaltet Überstunden aus.</p></div>'+
-    transferCard()+
+    (PHONE?'':transferCard())+
     '<div class="card"><h2>Sicherung</h2><p class="hint" style="margin-top:0">Die Daten liegen nur auf diesem Gerät, in diesem Browser. Mach regelmäßig eine Sicherung. Letzte Sicherung: '+last+'.</p>'+
     '<div class="btns" style="flex-wrap:wrap"><button class="btn primary" data-act="backupFile">Sicherung speichern</button><button class="btn" data-act="backupCopy">Sicherung kopieren</button></div>'+
     '<div class="btns"><button class="btn" data-act="restorePaste">Sicherung einfügen</button><button class="btn" data-act="restoreFile">Sicherung aus Datei</button></div>'+
@@ -484,7 +637,7 @@ views.einstellungen=function(){
 
 /* ---------- Rendern ---------- */
 function renderTabs(){
-  $('#tabs').innerHTML=TABS.map(function(t){return '<button data-act="tab" data-v="'+t[0]+'" class="'+(ui.tab===t[0]?'on':'')+'" aria-label="'+t[1]+'">'+ICONS[t[0]]+'<span>'+t[1]+'</span></button>';}).join('');
+  $('#tabs').innerHTML=TABS.map(function(t){return '<button data-act="tab" data-v="'+t[0]+'" class="'+(ui.tab===t[0]||(PHONE&&t[0]==='mehr'&&MORE.indexOf(ui.tab)>=0)?'on':'')+'" aria-label="'+t[1]+'">'+ICONS[t[0]]+'<span>'+t[1]+'</span></button>';}).join('');
 }
 function renderWarn(){
   $('#warn').innerHTML=storageOk?'':'<button data-act="warn">Speicher aus</button>';
@@ -545,18 +698,23 @@ function openTimeSheet(e,fromRunning){
 }
 function openMatSheet(m){
   ui.sheet={kind:'mat',id:m.id};
-  ui.recent=recentMats();
-  var names=Array.from(new Set(S.mats.map(function(x){return x.name;}).concat(PRESETS.map(function(p){return p[0];}))));
+  ui.recent=recentMats();ui.pick=pickList();
+  var names=Array.from(new Set(S.mats.map(function(x){return x.name;}).concat(ui.pick.map(function(p){return p[0];}))));
   openSheet(m.id?'Material ändern':'Material eintragen',
-    (ui.recent&&ui.recent.length&&!m.id?'<label>Zuletzt verwendet (mit Einheit und Preis)</label><div class="chips">'+ui.recent.map(function(r,i){return '<button data-act="recent" data-i="'+i+'">'+esc(r.name)+'</button>';}).join('')+'</div>':'')+
-    ['Trockenbau','Stuck & Putz'].map(function(g){return '<label>'+esc(g)+'</label><div class="chips">'+PRESETS.map(function(p,i){return p[2]===g?'<button data-act="preset" data-i="'+i+'">'+esc(p[0])+'</button>':'';}).join('')+'</div>';}).join('')+
+    (ui.recent&&ui.recent.length&&!m.id?'<label>Zuletzt verwendet</label><div class="chips">'+ui.recent.map(function(r,i){return '<button data-act="recent" data-i="'+i+'">'+esc(r.name)+'</button>';}).join('')+'</div>':'')+
+    ['Eigenes Material','Trockenbau','Stuck & Putz'].map(function(g){if(!ui.pick.some(function(p){return p[2]===g;}))return '';return '<label>'+esc(g)+'</label><div class="chips">'+ui.pick.map(function(p,i){return p[2]===g?'<button data-act="preset" data-i="'+i+'">'+esc(p[0])+'</button>':'';}).join('')+'</div>';}).join('')+
     '<label for="f-name">Bezeichnung</label><input id="f-name" list="names" value="'+esc(m.name||'')+'" autocomplete="off"><datalist id="names">'+names.map(function(n){return '<option value="'+esc(n)+'">';}).join('')+'</datalist>'+
-    '<div class="two"><div><label for="f-qty">Menge</label><input id="f-qty" inputmode="decimal" value="'+esc(m.qty?String(m.qty).replace('.',','):'')+'" placeholder="1"></div><div><label for="f-unit">Einheit</label><select id="f-unit">'+UNITS.map(function(u){return '<option'+(u===(m.unit||'Stk')?' selected':'')+'>'+esc(u)+'</option>';}).join('')+'</select></div></div>'+
-    '<label for="f-price">Preis je Einheit in € (freiwillig)</label><input id="f-price" inputmode="decimal" value="'+esc(m.price?String(m.price).replace('.',','):'')+'" placeholder="0,00">'+
+    '<div class="two"><div><label for="f-qty">Menge</label><input id="f-qty" inputmode="decimal" value="'+esc(m.qty?String(m.qty).replace('.',','):'')+'" placeholder="1"></div><div><label for="f-unit">Einheit</label><select id="f-unit">'+unitOptions(m.unit)+'</select></div></div>'+
+    (PHONE?'<input id="f-price" type="hidden" value="'+esc(m.price?String(m.price).replace('.',','):'')+'">'
+      :'<label for="f-price">Preis je Einheit in € (leer: aus der Preisliste)</label><input id="f-price" inputmode="decimal" value="'+esc(m.price?String(m.price).replace('.',','):'')+'" placeholder="0,00">')+
     '<label for="f-site">Baustelle</label><select id="f-site">'+siteOptions(m.siteId)+'</select>'+
     '<label for="f-date">Datum</label><input id="f-date" type="date" value="'+esc(m.date)+'">'+
     '<div class="btns"><button class="btn primary" data-act="saveMat">Speichern</button></div>'+
     (m.id?'<div class="btns"><button class="btn danger" data-act="delAsk">Löschen</button></div>':''));
+}
+function sameAsPicked(m){
+  // Am Handy ist der Preis unsichtbar, er darf nur zum gewählten Material gehören.
+  var lo=lastOf(m.name);return listPrice(m.name,m.unit)===m.price||!!(lo&&lo.unit===m.unit&&num(lo.price)===m.price);
 }
 function openSiteSheet(s){
   ui.sheet={kind:'site',id:s.id};
@@ -638,7 +796,9 @@ function val(id){var el=$('#'+id);return el?el.value:'';}
 function act(a,b){
   var D=b.dataset;
   switch(a){
-    case 'tab':ui.tab=D.v;render();break;
+    case 'tab':ui.tab=D.v;ui.site=null;render();break;
+    case 'openSite':ui.site=D.id;render();break;
+    case 'siteBack':ui.site=null;render();break;
     case 'prev':ui.date=addDays(ui.date,-1);render();break;
     case 'next':ui.date=addDays(ui.date,1);render();break;
     case 'today':ui.date=today();render();break;
@@ -681,20 +841,24 @@ function act(a,b){
     case 'addMat':openMatSheet({id:null,date:ui.date,siteId:S.lastSite,unit:'Stk'});break;
     case 'editMat':{var m=S.mats.find(function(x){return x.id===D.id;});if(m)openMatSheet(m);break;}
     case 'preset':{
-      var p=PRESETS[+D.i],lo=lastOf(p[0]);
-      $('#f-name').value=p[0];$('#f-unit').value=lo?lo.unit:p[1];
-      if(lo&&lo.price)$('#f-price').value=String(lo.price).replace('.',',');
+      var p=ui.pick[+D.i],lo=lastOf(p[0]),un=lo&&!catOf(p[0])?lo.unit:p[1],pr=listPrice(p[0],un)||(lo&&lo.unit===un?num(lo.price):0);
+      $('#f-name').value=p[0];$('#f-unit').value=un;
+      $('#f-price').value=pr?String(pr).replace('.',','):'';
       $('#f-qty').focus();break;}
     case 'recent':{
       var rm=ui.recent[+D.i];if(!rm)break;
       $('#f-name').value=rm.name;$('#f-unit').value=rm.unit;
-      $('#f-price').value=rm.price?String(rm.price).replace('.',','):'';
+      var rp=listPrice(rm.name,rm.unit)||num(rm.price);$('#f-price').value=rp?String(rp).replace('.',','):'';
       $('#f-qty').focus();break;}
     case 'saveMat':{
       var nm=val('f-name').trim();
       if(!nm){toast('Bezeichnung eintragen');break;}
       var mr={id:ui.sheet.id||uid(),date:val('f-date')||ui.date,name:nm,qty:num(val('f-qty'))||1,unit:val('f-unit'),price:num(val('f-price')),siteId:val('f-site')};
-      var j=S.mats.findIndex(function(x){return x.id===mr.id;});
+      var j=S.mats.findIndex(function(x){return x.id===mr.id;}),was=j>=0?S.mats[j]:null;
+      // Anderes Material oder andere Einheit: der unveränderte alte Preis passt nicht mehr.
+      if(was&&(catId(was.name)!==catId(nm)||was.unit!==mr.unit)&&num(was.price)===mr.price)mr.price=0;
+      if(!was&&PHONE&&!sameAsPicked(mr))mr.price=0;
+      if(!(mr.price>0))mr.price=listPrice(nm,mr.unit);
       if(j>=0)S.mats[j]=mr;else S.mats.push(mr);
       S.lastSite=mr.siteId;ui.date=mr.date;ui.tab='tag';save();closeSheet();render(true);toast('Gespeichert');break;}
     case 'addSite':openSiteSheet({});break;
@@ -706,12 +870,27 @@ function act(a,b){
       var k=S.sites.findIndex(function(x){return x.id===sr.id;});
       if(k>=0)S.sites[k]=sr;else{S.sites.push(sr);S.lastSite=sr.id;}
       save();closeSheet();render(true);toast('Gespeichert');break;}
+    case 'addCat':openCatSheet({name:'',unit:'Stk',price:0},true);break;
+    case 'editCat':{var ce=ui.cat[+D.i];if(ce)openCatSheet(ce,false);break;}
+    case 'saveCat':{
+      var cn=val('f-name').trim();if(!cn){toast('Bezeichnung eintragen');break;}
+      var from=ui.sheet.id,cid=catId(cn);
+      if(cid!==from&&catOf(cn)){toast('Dieses Material gibt es schon');break;}
+      if(from&&cid!==from)S.cat=S.cat.filter(function(x){return x.id!==from;});
+      var co=setCat(cn,val('f-unit'),num(val('f-price')));closeSheet();render(true);toast('Gespeichert');askOldPrices(catOf(cn),co);break;}
+    case 'reprice':{
+      var rq=ui.reprice;if(!rq)break;
+      S.mats=S.mats.map(function(x){return rq.ids.indexOf(x.id)>=0?Object.assign({},x,{price:rq.price}):x;});
+      ui.reprice=null;save();closeSheet();render(true);toast('Angepasst');break;}
+    case 'copySite':copyText('Bericht',siteReport(ui.site));break;
+    case 'shareSite':shareText('Bericht',siteReport(ui.site));break;
     case 'delAsk':b.textContent='Wirklich löschen?';b.dataset.act='delDo';b.classList.add('armed');break;
     case 'delDo':{
       var sh=ui.sheet;if(!sh)break;
       if(sh.kind==='time')S.times=S.times.filter(function(x){return x.id!==sh.id;});
       if(sh.kind==='mat')S.mats=S.mats.filter(function(x){return x.id!==sh.id;});
-      if(sh.kind==='site'){S.sites=S.sites.filter(function(x){return x.id!==sh.id;});if(S.lastSite===sh.id)S.lastSite='';}
+      if(sh.kind==='site'){S.sites=S.sites.filter(function(x){return x.id!==sh.id;});if(S.lastSite===sh.id)S.lastSite='';ui.site=null;}
+      if(sh.kind==='cat')S.cat=S.cat.filter(function(x){return x.id!==sh.id;});
       save();closeSheet();render(true);toast('Gelöscht');break;}
     case 'copyDay':copyText('Tagesbericht',dayReport(ui.date));break;
     case 'shareDay':shareText('Tagesbericht '+fmtDate(ui.date,true),dayReport(ui.date));break;
@@ -744,7 +923,7 @@ function act(a,b){
     case 'mergePaste':mergeText(val('merge-text'));break;
     case 'wipeAsk':b.textContent='Wirklich alles löschen?';b.dataset.act='wipeDo';b.classList.add('armed');break;
     case 'wipeDo':
-      S={v:1,settings:{name:'',mode:'stunden',rate:0,dayRate:0,otAfter:8,otPct:25,pause:30,travelPaid:false},sites:[],times:[],mats:[],running:null,welcomeDone:false,lastSite:'',lastBackup:0};
+      S={v:1,settings:{name:'',mode:'stunden',rate:0,dayRate:0,otAfter:8,otPct:25,pause:30,travelPaid:false},sites:[],times:[],mats:[],cat:[],running:null,welcomeDone:false,lastSite:'',lastBackup:0};
       stand={sent:0,items:{}};saveStand();save();render();toast('Alles gelöscht');break;
   }
 }
@@ -764,6 +943,12 @@ document.addEventListener('change',function(ev){
   var el=ev.target;
   if((el.id==='restore-file'||el.id==='merge-file')&&el.files&&el.files[0]){
     var into=el.id==='merge-file'?mergeText:restoreFrom,rd=new FileReader();rd.onload=function(){into(String(rd.result));};rd.readAsText(el.files[0]);el.value='';return;
+  }
+  if(el.dataset&&el.dataset.cat){
+    // Ohne Neuzeichnen, damit man mit Tab von Preis zu Preis springen kann.
+    var row=ui.cat[+el.dataset.cat],pv=Math.max(0,num(el.value));if(!row)return;
+    el.value=pv?nf.format(pv).replace(/\./g,''):'';row.price=pv;
+    var prev=setCat(row.name,row.unit,pv);toast('Gespeichert');askOldPrices(catOf(row.name),prev);return;
   }
   var key=el.dataset&&el.dataset.set;if(!key)return;
   if(key==='name'){S.settings.name=el.value.trim();}
