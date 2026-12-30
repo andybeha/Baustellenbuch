@@ -169,8 +169,127 @@ function adopt(o){
 }
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){storageOk=false;renderWarn();}
+  track();
 }
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(e){}
+
+/* ---------- Übertragen zwischen Geräten (Datei in iCloud Drive oder Zwischenablage) ----------
+   Zu jedem Eintrag wird gemerkt, wann er zuletzt geändert oder gelöscht wurde.
+   Beim Laden gewinnt je Eintrag die neuere Änderung; nichts wird im Ganzen ersetzt. */
+var MKEY=KEY+'-stand';
+var LISTS={site:'sites',time:'times',mat:'mats'};
+var stand=null; // {sent:Zeitpunkt,items:{schluessel:{h:Inhalt,m:geändert am,x:gelöscht}}}
+function stable(v){
+  if(Array.isArray(v))return '['+v.map(stable).join(',')+']';
+  if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(function(k){return JSON.stringify(k)+':'+stable(v[k]);}).join(',')+'}';
+  return JSON.stringify(v===undefined?null:v);
+}
+var DEFAULT_SETTINGS=stable(S.settings);
+function itemsOf(d){
+  var o={};
+  Object.keys(LISTS).forEach(function(k){(Array.isArray(d[LISTS[k]])?d[LISTS[k]]:[]).forEach(function(r){if(r&&r.id)o[k+'_'+r.id]=r;});});
+  // Nie ausgefüllte Einstellungen zählen nicht, sonst überschreiben sie den Lohn vom anderen Gerät.
+  if(d.settings&&(stable(d.settings)!==DEFAULT_SETTINGS||(d===S&&stand&&stand.items.settings)))o.settings=d.settings;
+  return o;
+}
+function saveStand(){try{localStorage.setItem(MKEY,JSON.stringify(stand));}catch(e){storageOk=false;renderWarn();}}
+function newStand(marks){
+  var o=itemsOf(S),it={};
+  Object.keys(o).forEach(function(k){var q=marks&&marks[k];it[k]={h:stable(o[k]),m:q&&!q.x&&q.m>0?q.m:1};});
+  stand={sent:0,items:it};saveStand();
+}
+function loadStand(){
+  try{stand=JSON.parse(localStorage.getItem(MKEY)||'null');}catch(e){stand=null;}
+  // Fehlen die Daten selbst, gilt das nicht als "alles gelöscht".
+  if(!stand||!stand.items||!localStorage.getItem(KEY))newStand();else track();
+}
+function track(){
+  if(!stand)return;
+  var o=itemsOf(S),now=Date.now(),n=0;
+  Object.keys(o).forEach(function(k){
+    var h=stable(o[k]),e=stand.items[k];
+    if(e&&!e.x&&e.h===h)return;
+    stand.items[k]={h:h,m:Math.max(now,(e?e.m:0)+1)};n++;
+  });
+  Object.keys(stand.items).forEach(function(k){
+    var e=stand.items[k];if(e.x||o[k])return;
+    stand.items[k]={m:Math.max(now,e.m+1),x:1};n++;
+  });
+  if(n)saveStand();
+}
+function unsent(){return stand?Object.keys(stand.items).filter(function(k){return stand.items[k].m>stand.sent;}).length:0;}
+function backupText(){
+  var marks={};Object.keys(stand.items).forEach(function(k){var e=stand.items[k];marks[k]=e.x?{m:e.m,x:1}:{m:e.m};});
+  return JSON.stringify(Object.assign({},S,{stand:marks}));
+}
+function parseBackup(text){
+  var o;try{o=JSON.parse(text);}catch(e){return null;}
+  return o&&Array.isArray(o.times)&&Array.isArray(o.mats)?o:null;
+}
+function mergeFrom(o){
+  var theirs=itemsOf(o),marks=o.stand&&typeof o.stand==='object'?o.stand:{},r={neu:0,anders:0,weg:0};
+  Object.keys(theirs).concat(Object.keys(marks).filter(function(k){return marks[k]&&marks[k].x&&!theirs[k];})).forEach(function(k){
+    var v=theirs[k]||null,m=marks[k]&&marks[k].m>0?marks[k].m:1,e=stand.items[k];
+    if(e&&e.m>=m)return;
+    var had=!!(e&&!e.x),kind=k.split('_')[0],id=k.slice(kind.length+1);
+    if(k==='settings'){if(!v)return;S.settings=Object.assign({},S.settings,v);v=S.settings;}
+    else if(LISTS[kind]){
+      var L=S[LISTS[kind]],i=L.findIndex(function(x){return x.id===id;});
+      if(v){if(i>=0)L[i]=v;else L.push(v);}else if(i>=0)L.splice(i,1);
+    }else return;
+    var h=v?stable(v):'';
+    if(!v){if(had)r.weg++;}else if(!had)r.neu++;else if(e.h!==h)r.anders++;
+    stand.items[k]=v?{h:h,m:m}:{m:m,x:1};
+  });
+  S.welcomeDone=S.welcomeDone||!!o.welcomeDone;
+  save();saveStand();
+  return r;
+}
+function mergeText(text){
+  var o=parseBackup(text);
+  if(!o){toast('Das ist keine Datei aus dem Baustellenbuch');return;}
+  var r=mergeFrom(o),L=[];
+  if(r.neu)L.push(r.neu+' neu');if(r.anders)L.push(r.anders+' geändert');if(r.weg)L.push(r.weg+' gelöscht');
+  closeSheet();render(true);
+  openSheet('Übernommen','<p>'+(L.length?'Vom anderen Gerät übernommen: '+L.join(', ')+'.':'Es war schon alles auf dem neuesten Stand.')+'</p><p class="hint">Deine Einträge von diesem Gerät sind erhalten geblieben.</p><div class="btns"><button class="btn primary" data-act="close">Fertig</button></div>');
+}
+function isTouch(){return navigator.maxTouchPoints>1;}
+function markSent(){stand.sent=Date.now();saveStand();S.lastBackup=Date.now();save();render(true);}
+async function sendFile(){
+  var d=new Date(),name='baustellenbuch-'+ymd(d)+'-'+pad(d.getHours())+pad(d.getMinutes())+(isTouch()?'-handy':'-mac')+'.json',text=backupText();
+  if(isTouch()&&navigator.canShare){
+    var f=new File([text],name,{type:'application/json'});
+    if(navigator.canShare({files:[f]})){
+      try{await navigator.share({files:[f]});markSent();toast('Gesendet');return;}
+      catch(e){if(e&&e.name==='AbortError')return;}
+    }
+  }
+  if(await saveFile(name,text,'application/json'))markSent();
+}
+async function mergeClipboard(){
+  var t='';
+  try{t=await navigator.clipboard.readText();}catch(e){}
+  if(t&&parseBackup(t)){mergeText(t);return;}
+  openSheet('Einfügen','<p class="hint" style="margin-top:0">Tippe am anderen Gerät auf „Kopieren“ und füge den Text hier ein.</p><textarea id="merge-text"></textarea><div class="btns"><button class="btn primary" data-act="mergePaste">Übernehmen</button></div>');
+}
+function transferCard(){
+  var n=unsent();
+  return '<div class="card"><h2>Handy und Mac abgleichen</h2>'+
+    '<p style="margin:0">'+(n?(n===1?'1 Änderung ist':n+' Änderungen sind')+' noch nicht gesendet.':'Alles gesendet.')+'</p>'+
+    '<div class="btns"><button class="btn primary" data-act="sendFile">Senden</button><button class="btn" data-act="mergeFile">Laden</button></div>'+
+    '<p class="hint">'+(isTouch()?'<b>Senden:</b> „In Dateien sichern“ wählen und in iCloud Drive ablegen.':'<b>Senden:</b> Die Datei landet im Ordner für Downloads. Er muss in iCloud Drive liegen, damit das Handy sie sieht.')+' <b>Laden:</b> die neueste Datei vom anderen Gerät auswählen. Einträge von beiden Geräten bleiben erhalten.</p>'+
+    '<div class="btns"><button class="btn" data-act="mergeCopy">Kopieren</button><button class="btn" data-act="mergeClip">Einfügen</button></div>'+
+    '<p class="hint">Liegen Handy und Mac nebeneinander, geht es auch ohne Datei: hier <b>Kopieren</b>, am anderen Gerät <b>Einfügen</b>.</p>'+
+    '<input type="file" id="merge-file" accept=".json,application/json,text/plain" hidden></div>';
+}
+window.addEventListener('storage',function(ev){
+  // Zweites Fenster auf demselben Gerät: dessen Stand übernehmen statt ihn zu überschreiben.
+  if(ev.key!==KEY&&ev.key!==MKEY)return;
+  var raw=localStorage.getItem(KEY);if(!raw)return;
+  try{adopt(JSON.parse(raw));stand=JSON.parse(localStorage.getItem(MKEY)||'null')||stand;}catch(e){return;}
+  var a=document.activeElement;
+  if($('#sheet').hidden&&!(a&&main.contains(a)&&/^(INPUT|SELECT)$/.test(a.tagName)))render(true);
+});
 
 /* ---------- Berechnung ---------- */
 function siteName(id){if(!id)return 'ohne Baustelle';var s=S.sites.find(function(x){return x.id===id;});return s?s.name:'gelöschte Baustelle';}
@@ -354,6 +473,7 @@ views.einstellungen=function(){
     setField('Vorgeschlagene Pause in Minuten','pause',st.pause,'','st-pause')+
     '<label>Fahrzeit bezahlen</label><div class="seg"><button data-act="travelPaid" data-v="0" class="'+(st.travelPaid?'':'on')+'">Nein, nur Baustelle</button><button data-act="travelPaid" data-v="1" class="'+(st.travelPaid?'on':'')+'">Ja, mit Fahrzeit</button></div>'+
     '<p class="hint">Ab der Überstundenschwelle wird jede weitere Stunde mit dem Zuschlag berechnet. Schwelle 0 schaltet Überstunden aus.</p></div>'+
+    transferCard()+
     '<div class="card"><h2>Sicherung</h2><p class="hint" style="margin-top:0">Die Daten liegen nur auf diesem Gerät, in diesem Browser. Mach regelmäßig eine Sicherung. Letzte Sicherung: '+last+'.</p>'+
     '<div class="btns" style="flex-wrap:wrap"><button class="btn primary" data-act="backupFile">Sicherung speichern</button><button class="btn" data-act="backupCopy">Sicherung kopieren</button></div>'+
     '<div class="btns"><button class="btn" data-act="restorePaste">Sicherung einfügen</button><button class="btn" data-act="restoreFile">Sicherung aus Datei</button></div>'+
@@ -507,7 +627,6 @@ async function saveFile(name,text,mime){
   }catch(e){}
   showText(name,text,'Speichern geht hier nicht. Kopiere den Text und leg ihn z. B. in Notizen ab.');return false;
 }
-function backupText(){return JSON.stringify(S);}
 function markBackup(){S.lastBackup=Date.now();save();if(ui.tab==='einstellungen')render(true);}
 
 /* ---------- Aktionen ---------- */
@@ -616,12 +735,17 @@ function act(a,b){
       break;
     case 'doPaste':restoreFrom(val('paste-text'));break;
     case 'doRestore':{
-      if(ui.pending&&adopt(ui.pending)){ui.pending=null;save();closeSheet();render();toast('Sicherung eingespielt');}
+      if(ui.pending&&adopt(ui.pending)){newStand(ui.pending.stand);ui.pending=null;save();closeSheet();render();toast('Sicherung eingespielt');}
       break;}
+    case 'sendFile':sendFile();break;
+    case 'mergeFile':$('#merge-file').click();break;
+    case 'mergeCopy':copyText('Kopieren',backupText()).then(markSent);break;
+    case 'mergeClip':mergeClipboard();break;
+    case 'mergePaste':mergeText(val('merge-text'));break;
     case 'wipeAsk':b.textContent='Wirklich alles löschen?';b.dataset.act='wipeDo';b.classList.add('armed');break;
     case 'wipeDo':
       S={v:1,settings:{name:'',mode:'stunden',rate:0,dayRate:0,otAfter:8,otPct:25,pause:30,travelPaid:false},sites:[],times:[],mats:[],running:null,welcomeDone:false,lastSite:'',lastBackup:0};
-      save();render();toast('Alles gelöscht');break;
+      stand={sent:0,items:{}};saveStand();save();render();toast('Alles gelöscht');break;
   }
 }
 function finishSheet(){
@@ -638,8 +762,8 @@ function restoreFrom(text){
 }
 document.addEventListener('change',function(ev){
   var el=ev.target;
-  if(el.id==='restore-file'&&el.files&&el.files[0]){
-    var rd=new FileReader();rd.onload=function(){restoreFrom(String(rd.result));};rd.readAsText(el.files[0]);el.value='';return;
+  if((el.id==='restore-file'||el.id==='merge-file')&&el.files&&el.files[0]){
+    var into=el.id==='merge-file'?mergeText:restoreFrom,rd=new FileReader();rd.onload=function(){into(String(rd.result));};rd.readAsText(el.files[0]);el.value='';return;
   }
   var key=el.dataset&&el.dataset.set;if(!key)return;
   if(key==='name'){S.settings.name=el.value.trim();}
@@ -658,7 +782,7 @@ function makeIcon(){
   }catch(e){}
 }
 
-load();makeIcon();render();
+load();loadStand();makeIcon();render();
 })();
 </script>
 </body>
