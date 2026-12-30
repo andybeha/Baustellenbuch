@@ -122,6 +122,7 @@ td .link{padding:4px 0;text-align:left}
 .price{width:110px;min-height:42px;text-align:right}
 .miss{color:var(--bad);font-weight:600}
 @media (min-width:860px){.tiles.four{grid-template-columns:repeat(4,minmax(0,1fr))}.tile b{font-size:24px}}
+.remind{border-left:6px solid var(--accent)}
 .welcome{border-color:var(--accent);border-width:2px}
 .welcome ol{margin:6px 0 10px;padding-left:20px}
 .welcome li{margin:4px 0}
@@ -274,17 +275,17 @@ function mergeText(text){
   openSheet('Übernommen','<p>'+(L.length?'Vom anderen Gerät übernommen: '+L.join(', ')+'.':'Es war schon alles auf dem neuesten Stand.')+'</p><p class="hint">Deine Einträge von diesem Gerät sind erhalten geblieben.</p><div class="btns"><button class="btn primary" data-act="close">Fertig</button></div>');
 }
 function isTouch(){return navigator.maxTouchPoints>1;}
-function markSent(){stand.sent=Date.now();saveStand();S.lastBackup=Date.now();save();render(true);}
+function markSent(asFile){stand.sent=Date.now();saveStand();if(asFile===true){S.lastBackup=Date.now();save();}render(true);}
 async function sendFile(){
   var d=new Date(),name='baustellenbuch-'+ymd(d)+'-'+pad(d.getHours())+pad(d.getMinutes())+(isTouch()?'-handy':'-mac')+'.json',text=backupText();
   if(isTouch()&&navigator.canShare){
     var f=new File([text],name,{type:'application/json'});
     if(navigator.canShare({files:[f]})){
-      try{await navigator.share({files:[f]});markSent();toast('Gesendet');return;}
+      try{await navigator.share({files:[f]});markSent(true);toast('Gesendet');return;}
       catch(e){if(e&&e.name==='AbortError')return;}
     }
   }
-  if(await saveFile(name,text,'application/json'))markSent();
+  if(await saveFile(name,text,'application/json'))markSent(true);
 }
 async function mergeClipboard(){
   var t='';
@@ -292,9 +293,25 @@ async function mergeClipboard(){
   if(t&&parseBackup(t)){mergeText(t);return;}
   openSheet('Einfügen','<p class="hint" style="margin-top:0">Tippe am anderen Gerät auf „Kopieren“ und füge den Text hier ein.</p><textarea id="merge-text"></textarea><div class="btns"><button class="btn primary" data-act="mergePaste">Übernehmen</button></div>');
 }
-function sendStrip(){
-  var n=unsent();if(!n||S.running)return '';
-  return '<div class="card"><h2>An den Mac senden</h2><p style="margin:0">'+(n===1?'1 Änderung ist':n+' Änderungen sind')+' noch nicht gesendet.</p><div class="btns"><button class="btn primary" data-act="sendFile">Senden</button><button class="btn" data-act="mergeCopy">Kopieren</button></div></div>';
+/* Erinnerungen erscheinen beim Öffnen der App. „Später“ blendet eine bis morgen aus. */
+var LKEY=KEY+'-spaeter';
+function snoozed(k){try{return (JSON.parse(localStorage.getItem(LKEY)||'{}'))[k]===today();}catch(e){return false;}}
+function snooze(k){try{var o=JSON.parse(localStorage.getItem(LKEY)||'{}');o[k]=today();localStorage.setItem(LKEY,JSON.stringify(o));}catch(e){}}
+function runDate(){var r=S.running;return r?ymd(new Date(r.leave||r.arrive)):'';}
+function forgotten(){var r=S.running;return !!r&&runDate()!==today()&&Date.now()-(r.leave||r.arrive)>12*36e5;}
+function daysSinceBackup(){
+  var from=S.lastBackup?ymd(new Date(S.lastBackup)):S.times.concat(S.mats).reduce(function(a,x){return !a||x.date<a?x.date:a;},'');
+  return from?Math.round((parseYmd(today())-parseYmd(from))/864e5):0;
+}
+function remind(title,text,btns,later){
+  return '<div class="card remind"><h2>'+title+'</h2><p style="margin:0">'+text+'</p><div class="btns">'+btns+'</div>'+(later?'<button class="link" data-act="later" data-k="'+later+'" style="margin-top:6px">Morgen wieder erinnern</button>':'')+'</div>';
+}
+function reminders(){
+  var out='',n=unsent();
+  if(forgotten())out+=remind('Stempelung noch offen','Vom '+fmtDate(runDate(),true)+' läuft noch eine Zeit. Trag die fehlenden Uhrzeiten nach.','<button class="btn primary" data-act="finishForgotten">Zeiten nachtragen</button>');
+  if(PHONE&&n&&!S.running&&!snoozed('senden'))out+=remind('An den Mac senden',(n===1?'1 Änderung ist':n+' Änderungen sind')+' noch nicht gesendet.','<button class="btn primary" data-act="sendFile">Senden</button><button class="btn" data-act="mergeCopy">Kopieren</button>','senden');
+  else if(!S.running&&daysSinceBackup()>=7&&!snoozed('sicherung'))out+=remind('Sicherung machen',S.lastBackup?'Die letzte Sicherung ist '+daysSinceBackup()+' Tage her.':'Es gibt noch keine Sicherung von diesem Gerät.','<button class="btn primary" data-act="backupFile">Sicherung speichern</button>','sicherung');
+  return out;
 }
 function loadStrip(){
   return '<div class="card strip"><span>Neue Einträge vom Handy holen</span><div><button class="btn primary" data-act="mergeFile">Laden</button><button class="btn" data-act="mergeClip">Einfügen</button></div></div>';
@@ -512,9 +529,9 @@ function payCard(d){
 }
 views.tag=function(){
   var d=dayData(ui.date),isToday=ui.date===today();
-  return '<div class="wrap">'+welcome()+
+  return '<div class="wrap">'+welcome()+(PHONE?reminders():'')+
     '<div class="card datenav"><button class="icon" data-act="prev" aria-label="Vorheriger Tag">‹</button><div class="dlabel"><strong>'+fmtDate(ui.date,true)+'</strong>'+(isToday?'<span class="pill">Heute</span>':'<button class="link" data-act="today">Zu heute</button>')+'</div><button class="icon" data-act="next" aria-label="Nächster Tag">›</button></div>'+
-    '<div class="cols">'+clockCard()+timesCard(d)+matsCard(d)+payCard(d)+'</div>'+(PHONE?sendStrip():'')+'</div>';
+    '<div class="cols">'+clockCard()+timesCard(d)+matsCard(d)+payCard(d)+'</div>'+'</div>';
 };
 views.auswertung=function(){
   var r=getRange(),p=periodSummary(r);
@@ -545,7 +562,7 @@ views.baustellen=function(){
     if(!PHONE&&d.open)parts.push(d.open+' ohne Preis');
     return '<button class="row" data-act="openSite" data-id="'+esc(k)+'"><span><b>'+esc(siteName(k))+'</b><span class="s">'+esc([s.client,s.addr].filter(Boolean).join(' · '))+'</span><span class="s">'+esc(parts.join(' · '))+'</span></span><span class="r">'+(PHONE?'›':eur(d.total))+'</span></button>';
   }).join('');
-  return '<div class="wrap">'+(PHONE?'':loadStrip())+'<div class="card"><h2>Baustellen</h2>'+(rows||'<div class="empty">Lege deine erste Baustelle an, dann kannst du Zeit und Material zuordnen.</div>')+'<button class="btn primary" data-act="addSite">Baustelle anlegen</button></div></div>';
+  return '<div class="wrap">'+(PHONE?'':reminders()+loadStrip())+'<div class="card"><h2>Baustellen</h2>'+(rows||'<div class="empty">Lege deine erste Baustelle an, dann kannst du Zeit und Material zuordnen.</div>')+'<button class="btn primary" data-act="addSite">Baustelle anlegen</button></div></div>';
 };
 function siteView(id){
   var d=siteData(id),s=S.sites.find(function(x){return x.id===id;}),pay=rateSet();
@@ -785,7 +802,7 @@ async function saveFile(name,text,mime){
   }catch(e){}
   showText(name,text,'Speichern geht hier nicht. Kopiere den Text und leg ihn z. B. in Notizen ab.');return false;
 }
-function markBackup(){S.lastBackup=Date.now();save();if(ui.tab==='einstellungen')render(true);}
+function markBackup(){S.lastBackup=Date.now();save();if($('#sheet').hidden)render(true);}
 
 /* ---------- Aktionen ---------- */
 document.addEventListener('click',function(ev){
@@ -827,6 +844,11 @@ function act(a,b){
       if(a==='leaveSiteEnd'){r2.noHome=true;save();finishSheet();}else{save();render(true);}
       break;}
     case 'arriveHome':if(S.running){S.running.home=Date.now();save();finishSheet();}break;
+    case 'later':snooze(D.k);render(true);break;
+    case 'finishForgotten':{
+      var rf=S.running;if(!rf)break;
+      var at=function(x){return x?hm(new Date(x)):'';};
+      openTimeSheet({id:null,date:runDate(),leave:at(rf.leave),start:at(rf.arrive),end:at(rf.departSite),home:at(rf.home),pause:Math.round((rf.pausedMs||0)/60000)||S.settings.pause,siteId:rf.siteId,note:''},true);break;}
     case 'finishOpen':finishSheet();break;
     case 'addTime':openTimeSheet({id:null,date:ui.date,leave:'',start:'07:00',end:'16:00',home:'',pause:S.settings.pause,siteId:S.lastSite,note:''});break;
     case 'editTime':{var t=S.times.find(function(x){return x.id===D.id;});if(t)openTimeSheet(t);break;}
@@ -918,7 +940,7 @@ function act(a,b){
       break;}
     case 'sendFile':sendFile();break;
     case 'mergeFile':$('#merge-file').click();break;
-    case 'mergeCopy':copyText('Kopieren',backupText()).then(markSent);break;
+    case 'mergeCopy':copyText('Kopieren',backupText()).then(function(){markSent();});break;
     case 'mergeClip':mergeClipboard();break;
     case 'mergePaste':mergeText(val('merge-text'));break;
     case 'wipeAsk':b.textContent='Wirklich alles löschen?';b.dataset.act='wipeDo';b.classList.add('armed');break;
@@ -967,6 +989,15 @@ function makeIcon(){
   }catch(e){}
 }
 
+// Aus dem Hintergrund zurück: am neuen Tag auch den neuen Tag und die Erinnerungen zeigen.
+var shownDay=today();
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState!=='visible')return;
+  var a=document.activeElement;
+  if(!$('#sheet').hidden||(a&&main.contains(a)&&/^(INPUT|SELECT)$/.test(a.tagName)))return;
+  if(shownDay!==today()){if(ui.date===shownDay)ui.date=today();shownDay=today();}
+  render(true);
+});
 load();loadStand();makeIcon();render();
 })();
 </script>
